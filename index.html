@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DairyTrace - Milk Quality & Traceability Dashboard</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Chart.js for data visualization -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- Paho MQTT Client -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+    
+    <!-- Font Awesome for icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- Custom Styles and Fonts -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8; /* Light blue-gray background */
+            background-image: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23dbeafe' fill-opacity='0.4'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+        }
+
+        .card {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(15px);
+            border: 1px solid #e2e8f0;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+            transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+        }
+
+        .card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.08);
+            border-color: #3b82f6; /* Highlight with blue on hover */
+        }
+
+        .header-gradient {
+            background: linear-gradient(90deg, #1e3a8a, #3b82f6, #60a5fa);
+            background-size: 200% 200%;
+            animation: gradient-animation 12s ease infinite;
+        }
+
+        @keyframes gradient-animation {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        .text-glow {
+            text-shadow: 0 0 8px rgba(59, 130, 246, 0.3);
+        }
+
+        .btn-primary {
+            background-color: #3b82f6;
+            color: white;
+            transition: all 0.3s ease;
+        }
+        .btn-primary:hover {
+            background-color: #2563eb;
+            transform: scale(1.05);
+        }
+
+        .btn-secondary {
+            background-color: #e5e7eb;
+            color: #1f2937;
+            transition: all 0.3s ease;
+        }
+        .btn-secondary:hover {
+            background-color: #d1d5db;
+        }
+
+        .dot { height: 12px; width: 12px; border-radius: 50%; display: inline-block; }
+        .dot-red { background-color: #ef4444; box-shadow: 0 0 6px #ef4444; }
+        .dot-green { background-color: #22c55e; box-shadow: 0 0 6px #22c55e; }
+        .dot-yellow { background-color: #f59e0b; box-shadow: 0 0 6px #f59e0b; }
+
+        /* Decision Classes */
+        .decision-accept { color: #166534; border-color: #22c55e; background-color: #f0fdf4; }
+        .decision-urgent { color: #9a3412; border-color: #f97316; background-color: #fff7ed; }
+        .decision-reject { color: #991b1b; border-color: #ef4444; background-color: #fef2f2; }
+
+    </style>
+</head>
+<body class="p-4 md:p-6">
+
+    <div class="max-w-7xl mx-auto space-y-6">
+        <!-- Header -->
+        <header class="text-center p-6 rounded-2xl header-gradient text-white">
+            <h1 class="text-4xl md:text-5xl font-extrabold" style="text-shadow: 0 2px 4px rgba(0,0,0,0.4);">
+                <i class="fas fa-truck-droplet mr-3"></i>DairyTrace
+            </h1>
+            <p class="text-lg mt-2 text-blue-100">Real-time Milk Quality & Traceability Monitoring</p>
+        </header>
+
+        <!-- Main Dashboard Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-4 gap-6">
+
+            <!-- Left Column: Key Info & Decision Support -->
+            <div class="lg:col-span-1 space-y-6">
+                
+                <!-- Batch & Status Card -->
+                <div class="card p-6 rounded-xl">
+                    <h2 class="text-xl font-bold mb-4">Connection Status</h2>
+                     <div class="mb-4">
+                        <p class="text-sm text-gray-500">Current Batch ID</p>
+                        <p id="batchId" class="text-2xl font-bold text-blue-600">--</p>
+                    </div>
+                    <div class="flex items-center space-x-3">
+                        <span id="connDot" class="dot dot-yellow"></span>
+                        <span id="connStatus" class="font-semibold text-yellow-600">Connecting...</span>
+                    </div>
+                </div>
+
+                <!-- Live Metrics -->
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="card p-4 rounded-xl text-center">
+                        <i class="fas fa-thermometer-half text-3xl mb-2 text-red-500"></i>
+                        <p class="text-sm text-gray-500">Temperature</p>
+                        <p id="tempVal" class="text-3xl font-bold mt-1 text-glow">--</p>
+                        <p class="text-xs text-gray-400">&deg;C</p>
+                    </div>
+                    <div class="card p-4 rounded-xl text-center">
+                        <i class="fas fa-flask-vial text-3xl mb-2 text-purple-500"></i>
+                        <p class="text-sm text-gray-500">pH Level</p>
+                        <p id="phVal" class="text-3xl font-bold mt-1 text-glow">--</p>
+                        <p class="text-xs text-gray-400">pH</p>
+                    </div>
+                    <div class="card p-4 rounded-xl text-center">
+                        <i class="fas fa-wind text-3xl mb-2 text-blue-400"></i>
+                        <p class="text-sm text-gray-500">Humidity</p>
+                        <p id="humidityVal" class="text-3xl font-bold mt-1">--</p>
+                        <p class="text-xs text-gray-400">%</p>
+                    </div>
+                    <div class="card p-4 rounded-xl text-center">
+                        <i class="fas fa-lightbulb text-3xl mb-2 text-yellow-500"></i>
+                        <p class="text-sm text-gray-500">LED Status</p>
+                        <p id="ledStatus" class="text-2xl font-bold mt-1">--</p>
+                    </div>
+                </div>
+
+                <!-- Decision Support Card -->
+                <div class="card p-6 rounded-xl space-y-4">
+                    <h2 class="text-xl font-bold">Decision Support</h2>
+                    <div class="text-center">
+                        <p class="text-sm text-gray-500">Quality Assessment</p>
+                        <p id="qualityStatus" class="text-3xl font-bold text-indigo-600">--</p>
+                    </div>
+                    <div id="decisionRecommendation" class="p-4 rounded-lg border-2 text-center transition-all duration-300">
+                        <p class="font-bold text-lg">Awaiting data...</p>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- Right Column: Charts & Controls -->
+            <div class="lg:col-span-3 space-y-6">
+                <!-- Live Charts -->
+                <div class="card p-6 rounded-xl">
+                    <h2 class="text-xl font-bold mb-4">Live Quality Trend</h2>
+                     <div class="w-full h-72 md:h-80">
+                        <canvas id="qualityChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Controls & Alerts -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div class="card p-6 rounded-xl">
+                        <h2 class="text-xl font-bold mb-2">Real-time Alerts</h2>
+                        <div id="alert-messages" class="space-y-2 max-h-40 overflow-y-auto">
+                            <div class="bg-blue-100 border border-blue-200 text-blue-800 p-3 rounded-lg text-sm">
+                                <i class="fas fa-info-circle mr-2"></i>Connecting to MQTT broker...
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card p-6 rounded-xl space-y-4">
+                        <h2 class="text-xl font-bold">Device Controls</h2>
+                        <p class="text-sm text-gray-500">Send commands to the ESP32 device.</p>
+                        <div class="flex space-x-2">
+                             <button id="toggleLedBtn" class="btn-primary flex-1 py-2 rounded-lg text-sm">Toggle Quality LED</button>
+                             <button id="requestStatusBtn" class="btn-secondary flex-1 py-2 rounded-lg text-sm">Request Status</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Traceability Log -->
+                <div class="card p-6 rounded-xl">
+                    <div class="flex justify-between items-center mb-4">
+                        <h2 class="text-xl font-bold">Traceability Log</h2>
+                        <button id="csvBtn" class="btn-secondary px-4 py-2 rounded-lg text-sm"><i class="fas fa-file-csv mr-2"></i>Export CSV</button>
+                    </div>
+                    <div class="overflow-auto max-h-64">
+                        <table class="w-full text-sm">
+                            <thead class="sticky top-0 bg-white">
+                                <tr class="text-left text-gray-500 border-b border-gray-200">
+                                    <th class="py-2 px-2">Time</th>
+                                    <th class="py-2 px-2">Batch ID</th>
+                                    <th class="py-2 px-2">Temp (°C)</th>
+                                    <th class="py-2 px-2">pH</th>
+                                    <th class="py-2 px-2">Quality</th>
+                                </tr>
+                            </thead>
+                            <tbody id="historyTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // --- MQTT Configuration (from ESP32 code) ---
+            const MQTT_BROKER = "broker.hivemq.com";
+            const MQTT_PORT = 8884; // WebSocket port for web clients
+            const MQTT_PATH = "/mqtt";
+            const CLIENT_ID = "web_client_" + Math.random().toString(16).substr(2, 8);
+
+            const TOPIC_MILK_DATA = "milk/quality";
+            const TOPIC_LED_STATUS = "milk/led";
+            const TOPIC_CONTROL = "milk/control";
+
+            // --- App State ---
+            const MAX_CHART_POINTS = 60;
+            let qualityChart;
+            let history = [];
+            let mqttClient;
+            let lastBatchId = null;
+
+            // --- UI Element References ---
+            const ui = {
+                connDot: document.getElementById('connDot'),
+                connStatus: document.getElementById('connStatus'),
+                batchId: document.getElementById('batchId'),
+                tempVal: document.getElementById('tempVal'),
+                phVal: document.getElementById('phVal'),
+                humidityVal: document.getElementById('humidityVal'),
+                ledStatus: document.getElementById('ledStatus'),
+                qualityStatus: document.getElementById('qualityStatus'),
+                decisionBox: document.getElementById('decisionRecommendation'),
+                alerts: document.getElementById('alert-messages'),
+                historyBody: document.getElementById('historyTableBody'),
+                toggleLedBtn: document.getElementById('toggleLedBtn'),
+                requestStatusBtn: document.getElementById('requestStatusBtn'),
+                csvBtn: document.getElementById('csvBtn')
+            };
+
+            // --- Initialization ---
+            function initialize() {
+                setupChart();
+                setupEventListeners();
+                connectMqtt();
+            }
+
+            // --- MQTT Logic ---
+            function connectMqtt() {
+                mqttClient = new Paho.MQTT.Client(MQTT_BROKER, MQTT_PORT, MQTT_PATH, CLIENT_ID);
+                mqttClient.onConnectionLost = onConnectionLost;
+                mqttClient.onMessageArrived = onMessageArrived;
+                
+                mqttClient.connect({
+                    onSuccess: onConnect,
+                    useSSL: true,
+                    onFailure: (err) => {
+                        console.error("MQTT Connection Failed:", err);
+                        addAlert('danger', 'MQTT connection failed. Check console for details.');
+                        ui.connStatus.textContent = 'Failed';
+                        ui.connDot.className = 'dot dot-red';
+                    }
+                });
+            }
+
+            function onConnect() {
+                console.log("Connected to MQTT Broker!");
+                ui.connStatus.textContent = 'Connected';
+                ui.connDot.className = 'dot dot-green';
+                addAlert('safe', 'Successfully connected to MQTT broker.');
+
+                // Subscribe to topics
+                mqttClient.subscribe(TOPIC_MILK_DATA);
+                mqttClient.subscribe(TOPIC_LED_STATUS);
+
+                // Request initial status from device
+                publish(TOPIC_CONTROL, "STATUS");
+            }
+
+            function onConnectionLost(responseObject) {
+                if (responseObject.errorCode !== 0) {
+                    console.error("Connection lost:", responseObject.errorMessage);
+                    ui.connStatus.textContent = 'Disconnected';
+                    ui.connDot.className = 'dot dot-red';
+                    addAlert('danger', 'MQTT connection lost. Reconnecting...');
+                    setTimeout(connectMqtt, 5000); // Attempt to reconnect
+                }
+            }
+
+            function onMessageArrived(message) {
+                const topic = message.destinationName;
+                const payloadString = message.payloadString;
+
+                try {
+                    if (topic === TOPIC_MILK_DATA) {
+                        handleMilkData(JSON.parse(payloadString));
+                    } else if (topic === TOPIC_LED_STATUS) {
+                        handleLedStatus(payloadString);
+                    }
+                } catch (e) {
+                    console.error("Failed to parse message:", payloadString, e);
+                }
+            }
+
+            function publish(topic, message) {
+                if (mqttClient && mqttClient.isConnected()) {
+                    const mqttMessage = new Paho.MQTT.Message(message);
+                    mqttMessage.destinationName = topic;
+                    mqttClient.send(mqttMessage);
+                } else {
+                    addAlert('warning', 'Cannot send command. MQTT not connected.');
+                }
+            }
+
+            // --- Data Handlers ---
+            function handleMilkData(data) {
+                // If batch ID changes, reset history and chart
+                if (data.batch_id !== lastBatchId) {
+                    history = [];
+                    qualityChart.data.labels = [];
+                    qualityChart.data.datasets.forEach(d => d.data = []);
+                    ui.historyBody.innerHTML = '';
+                    lastBatchId = data.batch_id;
+                    addAlert('safe', `Receiving data for new batch: ${data.batch_id}`);
+                }
+
+                // Simulate pH based on quality for richer UI
+                const simulatedPh = (data.quality === "SAFE") 
+                    ? (6.65 + Math.random() * 0.1) 
+                    : (6.5 - Math.random() * 0.1);
+                
+                const logEntry = {
+                    ts: new Date(),
+                    batchId: data.batch_id,
+                    temp: data.milk_temp,
+                    ph: simulatedPh, // Using simulated pH
+                    humidity: data.humidity,
+                    quality: data.quality
+                };
+
+                history.push(logEntry);
+                updateUI(logEntry);
+            }
+
+            function handleLedStatus(status) {
+                ui.ledStatus.textContent = status;
+                ui.ledStatus.className = `text-2xl font-bold mt-1 ${status === 'SAFE' ? 'text-green-500' : 'text-red-500'}`;
+            }
+
+            // --- Chart Setup ---
+            function setupChart() {
+                const ctx = document.getElementById('qualityChart').getContext('2d');
+                qualityChart = new Chart(ctx, {
+                    type: 'line',
+                    data: { labels: [], datasets: [
+                        { label: 'Temperature (°C)', data: [], yAxisID: 'yTemp', borderColor: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.1)', tension: 0.4, fill: true },
+                        { label: 'pH Level (Simulated)', data: [], yAxisID: 'yPH', borderColor: '#8b5cf6', backgroundColor: 'rgba(139, 92, 246, 0.1)', tension: 0.4, fill: true }
+                    ]},
+                    options: {
+                        responsive: true, maintainAspectRatio: false,
+                        scales: {
+                            x: { grid: { display: false } },
+                            yTemp: { type: 'linear', position: 'left', title: { display: true, text: '°C', color: '#ef4444' }, suggestedMin: 0, suggestedMax: 10 },
+                            yPH: { type: 'linear', position: 'right', title: { display: true, text: 'pH', color: '#8b5cf6' }, grid: { drawOnChartArea: false }, suggestedMin: 6.0, suggestedMax: 7.0 }
+                        }
+                    }
+                });
+            }
+
+            // --- Event Listeners ---
+            function setupEventListeners() {
+                ui.toggleLedBtn.addEventListener('click', () => publish(TOPIC_CONTROL, "TOGGLE"));
+                ui.requestStatusBtn.addEventListener('click', () => publish(TOPIC_CONTROL, "STATUS"));
+                ui.csvBtn.addEventListener('click', exportToCSV);
+            }
+
+            // --- UI Update Functions ---
+            function updateUI(logEntry) {
+                ui.batchId.textContent = logEntry.batchId;
+                ui.tempVal.textContent = logEntry.temp.toFixed(1);
+                ui.phVal.textContent = logEntry.ph.toFixed(2);
+                ui.humidityVal.textContent = logEntry.humidity.toFixed(1);
+                ui.qualityStatus.textContent = logEntry.quality;
+                ui.qualityStatus.className = `text-3xl font-bold ${logEntry.quality === 'SAFE' ? 'text-green-600' : 'text-red-600'}`;
+
+                updateChart(logEntry);
+                addHistoryRow(logEntry);
+                updateDecision(logEntry.quality);
+            }
+
+            function updateChart({ts, temp, ph}) {
+                const chart = qualityChart;
+                chart.data.labels.push(ts.toLocaleTimeString());
+                chart.data.datasets[0].data.push(temp);
+                chart.data.datasets[1].data.push(ph);
+
+                if (chart.data.labels.length > MAX_CHART_POINTS) {
+                    chart.data.labels.shift();
+                    chart.data.datasets.forEach(d => d.data.shift());
+                }
+                chart.update('none');
+            }
+            
+            function addHistoryRow({ts, batchId, temp, ph, quality}) {
+                const tr = document.createElement('tr');
+                tr.className = 'border-b border-gray-100 hover:bg-gray-50';
+                tr.innerHTML = `
+                    <td class="py-2 px-2">${ts.toLocaleString()}</td>
+                    <td class="py-2 px-2 font-medium">${batchId}</td>
+                    <td class="py-2 px-2 ${temp > 6.0 ? 'text-red-500 font-bold' : ''}">${temp.toFixed(2)}</td>
+                    <td class="py-2 px-2 ${ph < 6.6 ? 'text-purple-500 font-bold' : ''}">${ph.toFixed(2)}</td>
+                    <td class="py-2 px-2 font-semibold ${quality === 'SAFE' ? 'text-green-600' : 'text-red-600'}">${quality}</td>
+                `;
+                ui.historyBody.prepend(tr);
+                if (ui.historyBody.children.length > 100) {
+                    ui.historyBody.removeChild(ui.historyBody.lastChild);
+                }
+            }
+
+            function updateDecision(quality) {
+                let decision, icon, cssClass, message;
+                if (quality === 'SAFE') {
+                    decision = 'ACCEPT BATCH';
+                    icon = 'fa-check-circle';
+                    cssClass = 'decision-accept';
+                    message = 'All quality parameters are within the optimal range.';
+                } else {
+                    decision = 'REJECT BATCH';
+                    icon = 'fa-times-circle';
+                    cssClass = 'decision-reject';
+                    message = 'Unsafe conditions detected. Milk is not suitable.';
+                }
+                
+                ui.decisionBox.className = `p-4 rounded-lg border-2 text-center transition-all duration-300 ${cssClass}`;
+                ui.decisionBox.innerHTML = `
+                    <p class="font-bold text-lg"><i class="fas ${icon} mr-2"></i>${decision}</p>
+                    <p class="text-sm">${message}</p>
+                `;
+            }
+
+            function addAlert(type, message) {
+                const alertClasses = {
+                    danger: 'bg-red-100 border-red-200 text-red-800',
+                    warning: 'bg-yellow-100 border-yellow-200 text-yellow-800',
+                    safe: 'bg-green-100 border-green-200 text-green-800'
+                };
+                const iconClasses = {
+                    danger: 'fa-triangle-exclamation',
+                    warning: 'fa-circle-exclamation',
+                    safe: 'fa-shield-halved'
+                }
+                const alertDiv = document.createElement('div');
+                alertDiv.className = `p-3 rounded-lg border text-sm ${alertClasses[type]}`;
+                alertDiv.innerHTML = `<i class="fas ${iconClasses[type]} mr-2"></i>${message}`;
+                // Clear old alerts before adding a new one for clarity
+                ui.alerts.innerHTML = '';
+                ui.alerts.prepend(alertDiv);
+            }
+
+            function exportToCSV() {
+                if (history.length === 0) {
+                    alert("No data to export.");
+                    return;
+                }
+                let csvContent = "data:text/csv;charset=utf-8,";
+                csvContent += "Timestamp,Batch ID,Temperature (C),pH (Simulated),Humidity,Quality\n";
+                history.forEach(row => {
+                    csvContent += `${row.ts.toISOString()},${row.batchId},${row.temp.toFixed(2)},${row.ph.toFixed(2)},${row.humidity.toFixed(2)},${row.quality}\n`;
+                });
+
+                const encodedUri = encodeURI(csvContent);
+                const link = document.createElement("a");
+                link.setAttribute("href", encodedUri);
+                link.setAttribute("download", `dairytrace_log_${lastBatchId}.csv`);
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            }
+
+            // --- Start the App ---
+            initialize();
+        });
+    </script>
+</body>
+</html>
+
